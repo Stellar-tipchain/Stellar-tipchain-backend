@@ -51,6 +51,29 @@ fn invalid_tx_hash() -> String {
     "not-a-valid-hash".to_string()
 }
 
+/// Assert that an error response follows the centralised error contract:
+/// `Content-Type: application/json` and a JSON body `{ "error": "<message>" }`.
+fn assert_error_contract(response: &axum_test::TestResponse) {
+    let content_type = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .expect("error response must include a Content-Type header")
+        .to_str()
+        .expect("Content-Type must be valid UTF-8");
+    assert!(
+        content_type.starts_with("application/json"),
+        "expected application/json Content-Type, got: {}",
+        content_type
+    );
+
+    let body: Value = response.json();
+    let error = body
+        .get("error")
+        .and_then(|v| v.as_str())
+        .expect("error response body must contain an \"error\" string field");
+    assert!(!error.trim().is_empty(), "error message must not be empty");
+}
+
 // ---------------------------------------------------------------------------
 // Health
 // ---------------------------------------------------------------------------
@@ -105,6 +128,7 @@ async fn create_creator_duplicate_username(pool: PgPool) {
 
     let second = server.post("/creators").json(&payload).await;
     second.assert_status(StatusCode::CONFLICT);
+    assert_error_contract(&second);
 }
 
 #[sqlx::test]
@@ -119,6 +143,7 @@ async fn create_creator_invalid_username(pool: PgPool) {
     let response = server.post("/creators").json(&payload).await;
 
     response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_error_contract(&response);
 }
 
 #[sqlx::test]
@@ -133,6 +158,7 @@ async fn create_creator_invalid_wallet(pool: PgPool) {
     let response = server.post("/creators").json(&payload).await;
 
     response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_error_contract(&response);
 }
 
 #[sqlx::test]
@@ -165,6 +191,7 @@ async fn get_creator_not_found(pool: PgPool) {
     let response = server.get(&format!("/creators/{}", missing)).await;
 
     response.assert_status(StatusCode::NOT_FOUND);
+    assert_error_contract(&response);
 }
 
 // ---------------------------------------------------------------------------
@@ -248,6 +275,7 @@ async fn create_tip_horizon_404(pool: PgPool) {
     let response = server.post("/tips").json(&payload).await;
 
     response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_error_contract(&response);
 }
 
 #[sqlx::test]
@@ -285,6 +313,7 @@ async fn create_tip_horizon_unsuccessful(pool: PgPool) {
     let response = server.post("/tips").json(&payload).await;
 
     response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_error_contract(&response);
 }
 
 #[sqlx::test]
@@ -317,6 +346,7 @@ async fn create_tip_horizon_down(pool: PgPool) {
     let response = server.post("/tips").json(&payload).await;
 
     response.assert_status(StatusCode::BAD_GATEWAY);
+    assert_error_contract(&response);
 }
 
 #[sqlx::test]
@@ -346,6 +376,7 @@ async fn create_tip_duplicate_transaction_hash(pool: PgPool) {
 
     let second = server.post("/tips").json(&payload).await;
     second.assert_status(StatusCode::CONFLICT);
+    assert_error_contract(&second);
 }
 
 #[sqlx::test]
@@ -364,6 +395,7 @@ async fn create_tip_unknown_creator(pool: PgPool) {
     let response = server.post("/tips").json(&payload).await;
 
     response.assert_status(StatusCode::NOT_FOUND);
+    assert_error_contract(&response);
 }
 
 #[sqlx::test]
@@ -388,6 +420,7 @@ async fn create_tip_invalid_transaction_hash(pool: PgPool) {
     let response = server.post("/tips").json(&payload).await;
 
     response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_error_contract(&response);
 }
 
 #[sqlx::test]
@@ -434,6 +467,7 @@ async fn list_tips_not_found(pool: PgPool) {
     let response = server.get(&format!("/creators/{}/tips", missing)).await;
 
     response.assert_status(StatusCode::NOT_FOUND);
+    assert_error_contract(&response);
 }
 
 // ---------------------------------------------------------------------------

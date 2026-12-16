@@ -8,19 +8,16 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::db::connection::AppState;
+use crate::errors::AppError;
 use crate::models::creator::{CreateCreatorRequest, Creator};
 use crate::validation;
 
 pub async fn create_creator(
     State(state): State<AppState>,
     Json(body): Json<CreateCreatorRequest>,
-) -> impl IntoResponse {
-    if let Err(msg) = validation::validate_username(&body.username) {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
-    }
-    if let Err(msg) = validation::validate_stellar_address(&body.wallet_address) {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
-    }
+) -> Result<impl IntoResponse, AppError> {
+    validation::validate_username(&body.username).map_err(AppError::BadRequest)?;
+    validation::validate_stellar_address(&body.wallet_address).map_err(AppError::BadRequest)?;
 
     let result = sqlx::query_as::<_, Creator>(
         "INSERT INTO creators (id, username, wallet_address, created_at)
@@ -34,19 +31,15 @@ pub async fn create_creator(
     .await;
 
     match result {
-        Ok(creator) => (StatusCode::CREATED, Json(json!(creator))).into_response(),
-        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("23505") => (
-            StatusCode::CONFLICT,
-            Json(json!({"error": "username already taken"})),
-        )
-            .into_response(),
+        Ok(creator) => Ok((StatusCode::CREATED, Json(json!(creator))).into_response()),
+        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("23505") => {
+            Err(AppError::Conflict("username already taken".to_string()))
+        }
         Err(err) => {
             tracing::error!(error = %err, "database error while creating creator");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "internal server error"})),
-            )
-                .into_response()
+            Err(AppError::InternalServerError(
+                "internal server error".to_string(),
+            ))
         }
     }
 }
@@ -54,24 +47,21 @@ pub async fn create_creator(
 pub async fn get_creator(
     State(state): State<AppState>,
     Path(username): Path<String>,
-) -> impl IntoResponse {
+) -> Result<impl IntoResponse, AppError> {
     let result = sqlx::query_as::<_, Creator>("SELECT * FROM creators WHERE username = $1")
         .bind(&username)
         .fetch_one(&state.db)
         .await;
 
     match result {
-        Ok(creator) => (StatusCode::OK, Json(json!(creator))).into_response(),
-        Err(sqlx::Error::RowNotFound) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": "creator not found"})),
-        )
-            .into_response(),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": "internal server error"})),
-        )
-            .into_response(),
+        Ok(creator) => Ok((StatusCode::OK, Json(json!(creator))).into_response()),
+        Err(sqlx::Error::RowNotFound) => Err(AppError::NotFound("creator not found".to_string())),
+        Err(err) => {
+            tracing::error!(error = %err, "database error while fetching creator");
+            Err(AppError::InternalServerError(
+                "internal server error".to_string(),
+            ))
+        }
     }
 }
 
@@ -103,11 +93,13 @@ mod tests {
             }),
         )
         .await
+        .unwrap_or_else(|e| e.into_response())
         .into_response();
         assert_eq!(create_resp.status(), StatusCode::CREATED);
 
         let get_resp = get_creator(State(state), Path("alice".into()))
             .await
+            .unwrap_or_else(|e| e.into_response())
             .into_response();
         assert_eq!(get_resp.status(), StatusCode::OK);
     }
@@ -124,6 +116,7 @@ mod tests {
             }),
         )
         .await
+        .unwrap_or_else(|e| e.into_response())
         .into_response();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
@@ -139,7 +132,8 @@ mod tests {
                 wallet_address: valid_wallet(),
             }),
         )
-        .await;
+        .await
+        .unwrap_or_else(|e| e.into_response());
 
         let resp = create_creator(
             State(state),
@@ -149,6 +143,7 @@ mod tests {
             }),
         )
         .await
+        .unwrap_or_else(|e| e.into_response())
         .into_response();
         assert_eq!(resp.status(), StatusCode::CONFLICT);
     }
@@ -159,6 +154,7 @@ mod tests {
 
         let resp = get_creator(State(state), Path("nobody".into()))
             .await
+            .unwrap_or_else(|e| e.into_response())
             .into_response();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
